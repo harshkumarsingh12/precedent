@@ -7,6 +7,7 @@
       "dependencies": {
         "@forge/api": "^8.5.1",
         "@forge/bridge": "^7.4.0",
+        "@forge/events": "^3.0.11",
         "@forge/llm": "^1.1.0",
         "@forge/react": "^12.6.0",
         "@forge/resolver": "^2.0.2",
@@ -269,6 +270,8 @@
     "@forge/bridge": ["@forge/bridge@7.4.0", "", { "dependencies": { "@atlaskit/adf-schema": "^56.7.0", "@atlaskit/tokens": "^1.58.0", "@forge/egress": "^3.0.1", "@forge/i18n": "1.0.2", "@forge/manifest": "13.9.1", "@forge/resolver": "2.0.2", "@types/history": "^4.7.11", "@types/iframe-resizer": "^3.5.8", "iframe-resizer": "^4.4.5" }, "peerDependencies": { "typescript": ">=5.0.0" }, "optionalPeers": ["typescript"] }, "sha512-sCPLCJ1mC9al3np1OUZuopxZep2vbjsHpIbeiUfJfr4inc0oKu/Cp8+31byLI30PqhqNVOgs0BV5NvduoxtHrQ=="],
 
     "@forge/egress": ["@forge/egress@3.0.1", "", { "peerDependencies": { "typescript": ">=5.0.0" }, "optionalPeers": ["typescript"] }, "sha512-G32D+jtr9P6x5Lgikcf6P7oBIguFID89nUDoCHpTwk7dkySEBTQZ5mHUm1Til4/K6M0NY1gxAL0ULm0X6gqJiA=="],
+
+    "@forge/events": ["@forge/events@3.0.11", "", { "dependencies": { "@forge/api": "8.5.1" }, "peerDependencies": { "typescript": ">=5.0.0" }, "optionalPeers": ["typescript"] }, "sha512-6hB1LkaLjXK2qnf7icNBqltYSp4sdIDk+/AWhNPITLC/CCMge1NKDv8DnjLUIm+suqH+UODOKKD/AaJLPIujrA=="],
 
     "@forge/i18n": ["@forge/i18n@1.0.2", "", { "dependencies": { "lodash": "^4.18.1" }, "peerDependencies": { "typescript": ">=5.0.0" }, "optionalPeers": ["typescript"] }, "sha512-Bp7bnyH26yg4uJ84KhLwHXpi0Gc1BKx7AaJO67GvVahlHl8YCDH/ePb0KH77IOb9K/yOmsjaJJ2vK3wY/c/p3A=="],
 
