@@ -122,7 +122,9 @@ bun run test:ci && bun run ledger   # see the burndown
 bun run manifest:check  # offline manifest checks (forge lint needs a login)
 ```
 
-Forge itself (login, register, tunnel, deploy) is in [docs/SETUP.md](docs/SETUP.md).
+First time? Follow [docs/ONBOARDING.md](docs/ONBOARDING.md). Forge reference (environments, tunnel, deploys) is in
+[docs/SETUP.md](docs/SETUP.md). Each person deploys to their own `<name>-dev` environment on their own demo site;
+**only CI deploys `development`** (the shared site).
 
 ## When you are stuck
 
