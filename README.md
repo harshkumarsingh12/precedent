@@ -70,7 +70,7 @@ bun install
 bun run test && bun run ledger
 ```
 
-Forge login, registration, the development site and deploys: [docs/SETUP.md](docs/SETUP.md).
+New teammates: [docs/ONBOARDING.md](docs/ONBOARDING.md). Forge reference: [docs/SETUP.md](docs/SETUP.md).
 Judges: [docs/JUDGE_TESTING.md](docs/JUDGE_TESTING.md).
 
 ## Evaluation
