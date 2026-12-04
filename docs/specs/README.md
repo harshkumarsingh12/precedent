@@ -36,4 +36,4 @@ All ten were drafted from the technical specification (26 Nov) with the review f
 | [0007](0007-permissions-security-cost.md) | Permissions, security and cost controls             | @srshriv           | @harshkumarsingh12                        | M3        | Proposed |
 | [0008](0008-ui.md)                        | UI: conflict card, panel, badge, ledger, setup      | @harshkumarsingh12 | @hoursgotviral-dev, @srshriv              | M3        | Proposed |
 | [0009](0009-ai-and-evaluation.md)         | AI pipeline and evaluation                          | @sumedhag28        | @harshkumarsingh12, @srshriv              | M3        | Proposed |
-| [0010](0010-sample-workspace-and-demo.md) | Sample workspace, demo and submission               | @hoursgotviral-dev | everyone                                  | M5        | Proposed |
+| [0010](0010-sample-workspace-and-demo.md) | Sample workspace, demo and submission               | @hoursgotviral-dev | everyone                                  | M5        | Accepted |
