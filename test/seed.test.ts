@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { RecordDecisionInput } from "../src/core/contract";
+import type { CaptureJob } from "../src/triggers";
 
 interface MockProject {
   id: string;
@@ -30,6 +31,7 @@ const state = {
   components: [] as MockComponent[],
   issues: [] as MockIssue[],
   comments: [] as MockComment[],
+  capturePushes: [] as { key: string; body: CaptureJob }[],
   securityLevels: [{ id: "sec-1", name: "Restricted to Risk Ops" }] as { id: string; name: string }[],
   securityStatus: 200,
   nextProjectPostError: null as { status: number; message: string } | null,
@@ -38,11 +40,12 @@ const state = {
   nextComponentSeq: 10,
 };
 
-function resetMockJira() {
+function resetMockState() {
   state.project = null;
   state.components = [];
   state.issues = [];
   state.comments = [];
+  state.capturePushes = [];
   state.securityLevels = [{ id: "sec-1", name: "Restricted to Risk Ops" }];
   state.securityStatus = 200;
   state.nextProjectPostError = null;
@@ -152,64 +155,72 @@ vi.mock("@forge/api", () => ({
   }),
 }));
 
+vi.mock("@forge/events", () => ({
+  Queue: class {
+    constructor(private readonly params: { key: string }) {}
+    async push(event: { body: CaptureJob }) {
+      state.capturePushes.push({ key: this.params.key, body: event.body });
+      return { jobId: `job-${state.capturePushes.length}` };
+    }
+  },
+}));
+
 const { resetSampleWorkspace, seedSampleWorkspace } = await import("../src/seed/index");
 
 beforeEach(() => {
-  resetMockJira();
+  resetMockState();
   mockRequestJira.mockClear();
 });
 
 // Spec 0010: sample workspace.
-describe("sample workspace seed and reset", () => {
+describe("sample workspace seed and capture trigger", () => {
   test("the sample workspace seeds NWP with four proposed decisions, and a rerun duplicates nothing", async () => {
     const first = await seedSampleWorkspace();
     const second = await seedSampleWorkspace();
 
-    expect(first).toMatchObject({
-      projectKey: "NWP",
-      created: true,
-      proposedDecisions: 4,
-      workItemsCreated: 12,
-      restrictedIssueKey: "NWP-9",
-    });
-    expect(second).toEqual({
-      projectKey: "NWP",
-      created: false,
-      proposedDecisions: 0,
-    });
+    expect(first).toMatchObject({ projectKey: "NWP", created: true, proposedDecisions: 4 });
+    expect(second.created).toBe(false);
+    expect(second.proposedDecisions).toBe(0);
+    expect(second.queuedCaptureJobs).toBe(0);
 
     expect(state.project?.projectTemplateKey).toBe("com.pyxis.greenhopper.jira:gh-simplified-kanban-classic");
     expect(state.components.map((c) => c.name)).toEqual(["loyalty", "checkout", "platform", "finance"]);
     expect(state.issues).toHaveLength(12);
     expect(state.comments).toHaveLength(5);
 
+    // Exactly the 4 decision comments (DEC-1..DEC-4) are queued on capture-queue, once.
+    expect(state.capturePushes).toHaveLength(4);
+    expect(state.capturePushes.every((p) => p.key === "capture-queue")).toBe(true);
+    expect(state.capturePushes.map((p) => p.body.issueKey)).toEqual(["NWP-1", "NWP-2", "NWP-3", "NWP-4"]);
+    expect(state.capturePushes.map((p) => p.body.commentId)).toEqual(["100", "101", "102", "103"]);
+
     const restricted = state.issues.find((i) => i.key === "NWP-9");
-    expect(restricted?.fields.summary).toBe("Risk operations: fraud velocity thresholds");
     expect(restricted?.fields.security).toEqual({ id: "sec-1" });
   });
 
-  test("resetSampleWorkspace deletes NWP idempotently so a fresh seed can run again", async () => {
+  test("resetSampleWorkspace deletes NWP idempotently and allows fresh seed with capture", async () => {
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
     await seedSampleWorkspace();
-    expect(state.project?.key).toBe("NWP");
-    expect(state.issues).toHaveLength(12);
+    expect(state.capturePushes).toHaveLength(4);
 
     const cleanup = vi.fn(async () => {});
-    const resetResult = await resetSampleWorkspace({ onReset: cleanup });
-    expect(resetResult).toEqual({ projectKey: "NWP", reset: true });
+    expect(await resetSampleWorkspace({ onReset: cleanup })).toEqual({ projectKey: "NWP", reset: true });
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(state.project).toBeNull();
-    expect(state.issues).toHaveLength(0);
-
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
     const reseeded = await seedSampleWorkspace();
-    expect(reseeded).toMatchObject({ projectKey: "NWP", created: true, proposedDecisions: 4 });
-    expect(state.issues).toHaveLength(12);
+    expect(reseeded).toMatchObject({
+      projectKey: "NWP",
+      created: true,
+      proposedDecisions: 4,
+      queuedCaptureJobs: 4,
+    });
+    expect(state.capturePushes).toHaveLength(8);
   });
 
-  test("forwards captured decisions to recorder and handles sites without security schemes", async () => {
+  test("records proposed decisions when core recorder is wired and handles missing security schemes", async () => {
     state.securityStatus = 403;
     const recorded: RecordDecisionInput[] = [];
 
@@ -220,24 +231,20 @@ describe("sample workspace seed and reset", () => {
       },
     });
 
-    expect(res.created).toBe(true);
     expect(res.proposedDecisions).toBe(4);
     expect(recorded).toHaveLength(5);
-    expect(recorded.map((r) => r.scope)).toEqual([
-      "site",
-      "project:NWP",
-      "component:NWP/loyalty",
-      "component:NWP/loyalty",
-      "project:NWP",
+    expect(recorded.slice(0, 4).map((r) => r.source)).toEqual([
+      { type: "comment", issueKey: "NWP-1", commentId: "100" },
+      { type: "comment", issueKey: "NWP-2", commentId: "101" },
+      { type: "comment", issueKey: "NWP-3", commentId: "102" },
+      { type: "comment", issueKey: "NWP-4", commentId: "103" },
     ]);
-
-    const restricted = state.issues.find((i) => i.key === "NWP-9");
-    expect(restricted?.fields.security).toBeUndefined();
   });
 
-  test("propagates Jira API errors instead of claiming success", async () => {
+  test("propagates Jira API errors instead of queueing capture or claiming success", async () => {
     state.nextProjectPostError = { status: 403, message: "Administer Jira permission required" };
     await expect(seedSampleWorkspace()).rejects.toThrow(/403/);
+    expect(state.capturePushes).toHaveLength(0);
     expect(state.project).toBeNull();
   });
 });

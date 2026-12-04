@@ -1,7 +1,9 @@
 import api, { route, type APIResponse, type Route } from "@forge/api";
+import { Queue } from "@forge/events";
 import type { Ctx, RecordDecisionInput } from "../core/contract";
 import { core } from "../core/index";
 import { NotImplementedError } from "../shared/errors";
+import { CAPTURE_QUEUE, type CaptureJob } from "../triggers";
 import {
   NWP_COMPONENTS,
   NWP_PROJECT_KEY,
@@ -15,6 +17,7 @@ export interface SeedResult {
   projectKey: string;
   created: boolean;
   proposedDecisions: number;
+  queuedCaptureJobs?: number;
   workItemsCreated?: number;
   restrictedIssueKey?: string;
 }
@@ -34,6 +37,7 @@ export interface JiraClient {
 export interface SeedOptions {
   jira?: JiraClient;
   leadAccountId?: string;
+  enqueueCapture?: (job: CaptureJob) => Promise<unknown>;
   recordDecision?: (ctx: Ctx, input: RecordDecisionInput) => Promise<unknown>;
   now?: number;
 }
@@ -163,7 +167,7 @@ async function recordCapturedDecision(
   try {
     await recorder(ctx, input);
   } catch (err) {
-    // Until M2 core storage is implemented, creating the Jira comments completes the Jira side of the seed.
+    // Until M2 core storage is wired, capture-queue holds the comment job for async extraction.
     if (err instanceof NotImplementedError) return;
     throw err;
   }
@@ -171,7 +175,10 @@ async function recordCapturedDecision(
 
 /**
  * One-click Northwind Payments (`NWP`) sample workspace (spec 0010).
- * Idempotent: if `NWP` already exists, creates nothing and returns `{ projectKey: "NWP", created: false, proposedDecisions: 0 }`.
+ * Idempotent: a second run detects `NWP` and creates/queues nothing.
+ *
+ * Jira suppresses automatic comment triggers for app-posted comments (`selfGenerated: true` in `src/triggers.ts`),
+ * so seeding explicitly queues each decision comment onto `capture-queue` and forwards proposed decisions.
  */
 export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<SeedResult> {
   const jira = options.jira ?? api.asUser();
@@ -181,9 +188,11 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
       projectKey: NWP_PROJECT_KEY,
       created: false,
       proposedDecisions: 0,
+      queuedCaptureJobs: 0,
     };
   }
 
+  const nowMs = options.now ?? Date.now();
   const leadAccountId = await resolveLeadAccountId(jira, options.leadAccountId);
   const project = await jiraJson<{ id: string; key: string }>(jira, route`/rest/api/3/project`, {
     method: "POST",
@@ -207,12 +216,15 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     accountId: leadAccountId,
     origin: "panel",
     asUser: true,
-    now: Math.floor((options.now ?? Date.now()) / 1000),
+    now: Math.floor(nowMs / 1000),
   };
+  const captureQueue = new Queue<CaptureJob>({ key: CAPTURE_QUEUE });
+  const enqueueCapture = options.enqueueCapture ?? ((job: CaptureJob) => captureQueue.push({ body: job }));
   const recorder = options.recordDecision ?? ((c, input) => core.recordDecision(c, input));
 
   let workItemsCreated = 0;
   let proposedDecisions = 0;
+  let queuedCaptureJobs = 0;
   let restrictedIssueKey: string | undefined;
 
   for (const item of NWP_WORK_ITEMS) {
@@ -248,14 +260,23 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
           body: { body: toAdf(item.decision.comment) },
         },
       );
+
+      if (!item.decision.restricted) {
+        // Explicit capture trigger: onCommentEvent skips selfGenerated comments from the app.
+        await enqueueCapture({
+          issueKey: createdIssue.key,
+          commentId: createdComment.id,
+          queuedAt: nowMs,
+        });
+        queuedCaptureJobs += 1;
+        proposedDecisions += 1;
+      }
+
       await recordCapturedDecision(
         recorder,
         ctx,
         toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
       );
-      if (!item.decision.restricted) {
-        proposedDecisions += 1;
-      }
     }
   }
 
@@ -263,6 +284,7 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     projectKey: NWP_PROJECT_KEY,
     created: true,
     proposedDecisions,
+    queuedCaptureJobs,
     workItemsCreated,
     restrictedIssueKey,
   };
