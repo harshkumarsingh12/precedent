@@ -6,7 +6,7 @@
 | **Owner**     | @hoursgotviral-dev |
 | **Reviewers** | everyone           |
 | **Milestone** | M5                 |
-| **Issues**    |                    |
+| **Issues**    | #20                |
 
 ## Context
 
@@ -64,6 +64,18 @@ teammates added; video public, under 5:00, no copyrighted music.
 
 `seedSampleWorkspace(): Promise<{ projectKey, created, proposedDecisions }>` in `src/seed/`.
 
+Confirmed minimum `manifest.yml` scopes for sample workspace seed and reset (verified against Jira Cloud REST API v3 OpenAPI specification):
+
+| Operation                                                                      | Jira REST API endpoint(s)                                                                                              | Minimum classic scope       |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Detect `NWP`, read components, issue types, and security levels                | `GET /rest/api/3/project/{projectIdOrKey}`, `.../components`, `.../securitylevel`, `GET /rest/api/3/issuetype/project` | `read:jira-work`            |
+| Create `NWP` project (`leadAccountId` from `context.accountId`) & Reset delete | `POST /rest/api/3/project`, `DELETE /rest/api/3/project/{projectIdOrKey}`                                              | `manage:jira-configuration` |
+| Create components (`loyalty`, `checkout`, `platform`, `finance`)               | `POST /rest/api/3/component`                                                                                           | `manage:jira-project`       |
+| Create ~12 work items and 4 decision comments                                  | `POST /rest/api/3/issue`, `POST /rest/api/3/issue/{issueIdOrKey}/comment`                                              | `write:jira-work`           |
+
+- `read:jira-user` is omitted because the invoking admin's `context.accountId` supplies `leadAccountId` for `POST /rest/api/3/project`.
+- `storage:app` (already in `manifest.yml`) stores Precedent scope mappings, decisions, and evidence.
+
 ## Acceptance criteria
 
 1. One click on a fresh site creates NWP with four proposed decisions; a second click duplicates nothing.
@@ -77,5 +89,4 @@ Bootstrap import (S3).
 
 ## Open questions
 
-- Scopes needed to create a project and components (`manage:jira-project`?) (@hoursgotviral-dev, 2 Dec).
 - Does showing a third-party coding tool on screen conflict with the trademark rule? Ask on the Devpost forum (@hoursgotviral-dev, 10 Dec).
