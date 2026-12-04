@@ -1,4 +1,10 @@
-import type { CheckResult, Decision, DecisionKind, InconclusiveReason } from "../../core/contract";
+import type {
+  CheckResult,
+  Decision,
+  DecisionKind,
+  DecisionStatus,
+  InconclusiveReason,
+} from "../../core/contract";
 
 /**
  * Every string a screen shows for an internal value. Screens never print a raw enum, field name or scope key
@@ -12,6 +18,23 @@ export const KIND_LABEL: Record<DecisionKind, string> = {
   process_rule: "Process rule",
   free_text: "General decision",
 };
+
+export const STATUS_LABEL: Record<DecisionStatus, string> = {
+  proposed: "Proposed",
+  accepted: "Accepted",
+  superseded: "Superseded",
+  expired: "Expired",
+  rejected: "Rejected",
+};
+
+export const STATUS_APPEARANCE: Record<DecisionStatus, "new" | "success" | "moved" | "default" | "removed"> =
+  {
+    proposed: "new",
+    accepted: "success",
+    superseded: "moved",
+    expired: "default",
+    rejected: "removed",
+  };
 
 export const REASON_LABEL: Record<InconclusiveReason, string> = {
   model_unavailable: "the checking model was unavailable",
@@ -59,5 +82,15 @@ export function methodLabel(r: Pick<CheckResult, "method" | "confidence">): stri
     ? "checked by model"
     : `checked by model, ${Math.round(r.confidence * 100)}% confidence`;
 }
+
+/** `repo:loyalty-service` → `loyalty-service`. */
+export const repoSlug = (scopeOrSlug: string): string =>
+  scopeOrSlug
+    .trim()
+    .replace(/^repo:/i, "")
+    .toLowerCase();
+
+/** `loyalty-service` → `repo:loyalty-service`. */
+export const toRepoScope = (scopeOrSlug: string): string => `repo:${repoSlug(scopeOrSlug)}`;
 
 export const decisionTitle = (d: Pick<Decision, "id" | "statement">) => `${d.id}: ${d.statement}`;
