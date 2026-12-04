@@ -34,8 +34,8 @@ export interface SeedWorkItem {
 }
 
 /**
- * The 12 Northwind Payments work items, 4 proposed decision comments (DEC-1..DEC-4), 2 conflicting specs,
- * 2 look-alikes, 1 restricted work item holding DEC-5, and 3 clean baseline items (spec 0010).
+ * The 12 Northwind Payments work items, 4 decision comments (DEC-1..DEC-4) that trigger capture,
+ * 2 conflicting specs, 2 look-alikes, 1 restricted work item holding DEC-5, and 3 clean baseline items.
  */
 export const NWP_WORK_ITEMS: readonly SeedWorkItem[] = [
   {
