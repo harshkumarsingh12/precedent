@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConfirmDecisionInput, RecordDecisionInput } from "../src/core/contract";
-import type { ScopeMapping } from "../src/seed/data";
+import { NWP_WORK_ITEMS, type ScopeMapping } from "../src/seed/data";
 import type { CaptureJob } from "../src/triggers";
 import { ledger } from "./ledger";
 
@@ -256,17 +256,16 @@ describe("sample workspace seed and capture trigger", () => {
     expect(state.capturePushes).toHaveLength(8);
   });
 
-  test("records DEC-3 multi-scope with comment sources, confirms DEC-5 accepted, and forwards config:scopes mappings", async () => {
+  test("routes DEC-1..DEC-4 only through capture-queue, records+confirms DEC-5 directly, and forwards config:scopes", async () => {
     const recorded: RecordDecisionInput[] = [];
     const confirmed: ConfirmDecisionInput[] = [];
     const scopeMappings: ScopeMapping[] = [];
-    let seq = 1;
 
     const res = await seedSampleWorkspace({
       ctx: { accountId: "acc-custom" },
       recordDecision: async (_ctx, input) => {
         recorded.push(input);
-        return { decision: { id: `DEC-${seq++}` } };
+        return { decision: { id: "DEC-5" } };
       },
       confirmDecision: async (_ctx, input) => {
         confirmed.push(input);
@@ -279,30 +278,31 @@ describe("sample workspace seed and capture trigger", () => {
     expect(res).toMatchObject({
       projectKey: "NWP",
       created: true,
-      proposedDecisions: 4,
+      proposedDecisions: 0,
       acceptedDecisions: 1,
+      queuedCaptureJobs: 4,
       workItemsCreated: 12,
       restrictedIssueKey: "NWP-9",
       skippedRestricted: false,
     });
-    expect(recorded).toHaveLength(5);
-    expect(recorded.map((r) => r.scope)).toEqual([
-      "site",
-      "project:NWP",
-      ["component:NWP/loyalty", "component:NWP/checkout"],
-      "component:NWP/loyalty",
-      "project:NWP",
-    ]);
+    // DEC-1..DEC-4 go exclusively via capture-queue; only restricted DEC-5 calls recordDecision directly.
+    expect(state.capturePushes.map((p) => p.body.issueKey)).toEqual(["NWP-1", "NWP-2", "NWP-3", "NWP-4"]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      scope: "project:NWP",
+      source: { type: "comment", issueKey: "NWP-9", commentId: "104" },
+    });
     expect(confirmed).toEqual([{ id: "DEC-5" }]);
     expect(scopeMappings).toEqual([
       { scopeKey: "component:NWP/loyalty", repoScope: "repo:loyalty-service" },
       { scopeKey: "component:NWP/checkout", repoScope: "repo:checkout-service" },
     ]);
-    expect(recorded.slice(0, 4).map((r) => r.source)).toEqual([
-      { type: "comment", issueKey: "NWP-1", commentId: "100" },
-      { type: "comment", issueKey: "NWP-2", commentId: "101" },
-      { type: "comment", issueKey: "NWP-3", commentId: "102" },
-      { type: "comment", issueKey: "NWP-4", commentId: "103" },
+    expect(NWP_WORK_ITEMS.flatMap((w) => (w.decision ? [w.decision.scope] : []))).toEqual([
+      "site",
+      "project:NWP",
+      ["component:NWP/loyalty", "component:NWP/checkout"],
+      "component:NWP/loyalty",
+      "project:NWP",
     ]);
   });
 
@@ -310,20 +310,19 @@ describe("sample workspace seed and capture trigger", () => {
     state.securityStatus = 403;
     const recorded: RecordDecisionInput[] = [];
     const confirmed: ConfirmDecisionInput[] = [];
-    let seq = 1;
 
     const res = await seedSampleWorkspace({
       leadAccountId: "acc-free-admin",
       recordDecision: async (_ctx, input) => {
         recorded.push(input);
-        return { decision: { id: `DEC-${seq++}` } };
+        return { decision: { id: "DEC-5" } };
       },
       confirmDecision: async (_ctx, input) => {
         confirmed.push(input);
       },
     });
 
-    expect(res.proposedDecisions).toBe(4);
+    expect(res.proposedDecisions).toBe(0);
     expect(res.acceptedDecisions).toBe(0);
     expect(res.queuedCaptureJobs).toBe(4);
     expect(res.workItemsCreated).toBe(11);
@@ -332,7 +331,8 @@ describe("sample workspace seed and capture trigger", () => {
     expect(res.warning).toMatch(/security level/i);
     expect(state.issues).toHaveLength(11);
     expect(state.comments).toHaveLength(4);
-    expect(recorded).toHaveLength(4);
+    expect(state.capturePushes).toHaveLength(4);
+    expect(recorded).toHaveLength(0);
     expect(confirmed).toHaveLength(0);
   });
 

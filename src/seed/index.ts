@@ -211,8 +211,9 @@ async function confirmSeededDecision(
  * One-click Northwind Payments (`NWP`) sample workspace (spec 0010).
  * Idempotent: a second run detects `NWP` and creates/queues nothing.
  *
- * Jira suppresses automatic comment triggers for app-posted comments (`selfGenerated: true` in `src/triggers.ts`),
- * so seeding explicitly queues each decision comment onto `capture-queue` and forwards proposed decisions.
+ * Triggers suppress `selfGenerated: true` app comments (`src/triggers.ts`), so seeding queues DEC-1–DEC-4 comments
+ * once onto `capture-queue` (without duplicate direct `recordDecision` calls) and records + confirms DEC-5 when
+ * issue security levels exist.
  */
 export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<SeedResult> {
   const jira = options.jira ?? api.asUser();
@@ -260,7 +261,8 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
   const confirmer = options.confirmDecision ?? ((c, input) => core.confirmDecision(c, input));
 
   let workItemsCreated = 0;
-  let proposedDecisions = 0;
+  // DEC-1..DEC-4 capture runs asynchronously via capture-queue (not pre-counted synchronously).
+  const proposedDecisions = 0;
   let acceptedDecisions = 0;
   let queuedCaptureJobs = 0;
   let restrictedIssueKey: string | undefined;
@@ -306,28 +308,25 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
         },
       );
       if (!item.decision.restricted) {
-        // Explicit capture trigger: onCommentEvent skips selfGenerated comments from the app.
+        // Route DEC-1..DEC-4 exclusively through capture-queue so each comment creates one proposal.
         await enqueueCapture({
           issueKey: createdIssue.key,
           commentId: createdComment.id,
           queuedAt: nowMs,
         });
         queuedCaptureJobs += 1;
-      }
-
-      const { recorded, decisionId } = await recordCapturedDecision(
-        recorder,
-        ctx,
-        toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
-      );
-      if (recorded) {
-        if (item.decision.confirmOnSeed) {
+      } else {
+        // Restricted DEC-5 is recorded and confirmed directly rather than queued through public capture.
+        const { recorded, decisionId } = await recordCapturedDecision(
+          recorder,
+          ctx,
+          toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
+        );
+        if (recorded && item.decision.confirmOnSeed) {
           const confirmed = await confirmSeededDecision(confirmer, ctx, {
             id: decisionId ?? item.decision.idHint,
           });
           if (confirmed) acceptedDecisions += 1;
-        } else if (!item.decision.restricted) {
-          proposedDecisions += 1;
         }
       }
     }
