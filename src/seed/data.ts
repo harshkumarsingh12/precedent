@@ -1,4 +1,4 @@
-import type { DecisionKind, RecordDecisionInput } from "../core/contract";
+import type { DecisionKind, RecordDecisionInput, ScopeKey } from "../core/contract";
 
 export const NWP_PROJECT_KEY = "NWP";
 export const NWP_PROJECT_NAME = "Northwind Payments";
@@ -19,10 +19,23 @@ export interface SeedDecisionCandidate {
   statement: string;
   rationale?: string;
   kind: DecisionKind;
-  scope: string;
+  scope: ScopeKey | ScopeKey[];
   comment: string;
   restricted?: boolean;
+  /** Confirm right after recording during seed (DEC-5 starts accepted for restricted-user checks). */
+  confirmOnSeed?: boolean;
 }
+
+export interface ScopeMapping {
+  scopeKey: ScopeKey;
+  repoScope: ScopeKey;
+}
+
+/** Default component-to-repository mappings configured in `config:scopes` during sample workspace seed (spec 0010). */
+export const NWP_SCOPE_MAPPINGS: readonly ScopeMapping[] = [
+  { scopeKey: "component:NWP/loyalty", repoScope: "repo:loyalty-service" },
+  { scopeKey: "component:NWP/checkout", repoScope: "repo:checkout-service" },
+];
 
 export interface SeedWorkItem {
   keyHint: string;
@@ -78,7 +91,7 @@ export const NWP_WORK_ITEMS: readonly SeedWorkItem[] = [
         "Product services call the payments gateway service. No direct Stripe SDK in product services.",
       rationale: "A direct Stripe integration caused an outage when keys rotated.",
       kind: "tech_choice",
-      scope: "component:NWP/loyalty",
+      scope: ["component:NWP/loyalty", "component:NWP/checkout"],
       comment:
         "Agreed to route payments through the payments gateway service. From now on, no direct Stripe SDK in product services.",
     },
@@ -134,6 +147,7 @@ export const NWP_WORK_ITEMS: readonly SeedWorkItem[] = [
       scope: "project:NWP",
       comment: "Decision: fraud velocity thresholds remain restricted to risk operations.",
       restricted: true,
+      confirmOnSeed: true,
     },
   },
   {
@@ -166,7 +180,7 @@ export function toRecordDecisionInput(
     statement: candidate.statement,
     rationale: candidate.rationale,
     kind: candidate.kind,
-    scope: candidate.scope,
+    scope: Array.isArray(candidate.scope) ? [...candidate.scope] : candidate.scope,
     source: { type: "comment", issueKey, commentId },
   };
 }

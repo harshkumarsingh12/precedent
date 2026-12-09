@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { RecordDecisionInput } from "../src/core/contract";
+import type { ConfirmDecisionInput, RecordDecisionInput } from "../src/core/contract";
+import type { ScopeMapping } from "../src/seed/data";
+import { ledger } from "./ledger";
 
 interface MockProject {
   id: string;
@@ -68,15 +70,12 @@ const mockRequestJira = vi.fn(async (url: { value: string }, init?: { method?: s
   const path = url.value;
   const payload = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
 
-  if (method === "GET" && path === "/rest/api/3/myself") {
-    return jsonResponse(200, { accountId: "acc-admin-1" });
-  }
   if (method === "GET" && path === "/rest/api/3/project/NWP") {
     return state.project
       ? jsonResponse(200, state.project)
       : jsonResponse(404, { errorMessages: ["Not found"] });
   }
-  if (method === "DELETE" && path === "/rest/api/3/project/NWP") {
+  if (method === "DELETE" && path === "/rest/api/3/project/NWP?enableUndo=false") {
     if (!state.project) return jsonResponse(404, { errorMessages: ["Not found"] });
     state.project = null;
     state.components = [];
@@ -160,17 +159,31 @@ beforeEach(() => {
 });
 
 // Spec 0010: sample workspace.
+ledger(
+  "M3",
+  "hoursgotviral-dev",
+  "the sample workspace seeds NWP with four proposed decisions, and a rerun duplicates nothing",
+  async () => {
+    const first = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
+    const second = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
+    expect(first).toMatchObject({ projectKey: "NWP", created: true, proposedDecisions: 4 });
+    expect(second.created).toBe(false);
+  },
+);
+
 describe("sample workspace seed and reset", () => {
-  test("the sample workspace seeds NWP with four proposed decisions, and a rerun duplicates nothing", async () => {
-    const first = await seedSampleWorkspace();
-    const second = await seedSampleWorkspace();
+  test("seeds Jira NWP idempotently using ctx.accountId without counting unrecorded decisions", async () => {
+    const first = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
+    const second = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
 
     expect(first).toMatchObject({
       projectKey: "NWP",
       created: true,
-      proposedDecisions: 4,
+      proposedDecisions: 0,
+      acceptedDecisions: 0,
       workItemsCreated: 12,
       restrictedIssueKey: "NWP-9",
+      skippedRestricted: false,
     });
     expect(second).toEqual({
       projectKey: "NWP",
@@ -178,6 +191,10 @@ describe("sample workspace seed and reset", () => {
       proposedDecisions: 0,
     });
 
+    expect(mockRequestJira).not.toHaveBeenCalledWith(
+      expect.objectContaining({ value: "/rest/api/3/myself" }),
+      expect.anything(),
+    );
     expect(state.project?.projectTemplateKey).toBe("com.pyxis.greenhopper.jira:gh-simplified-kanban-classic");
     expect(state.components.map((c) => c.name)).toEqual(["loyalty", "checkout", "platform", "finance"]);
     expect(state.issues).toHaveLength(12);
@@ -188,10 +205,10 @@ describe("sample workspace seed and reset", () => {
     expect(restricted?.fields.security).toEqual({ id: "sec-1" });
   });
 
-  test("resetSampleWorkspace deletes NWP idempotently so a fresh seed can run again", async () => {
+  test("resetSampleWorkspace permanently deletes NWP with enableUndo=false so a fresh seed can run again", async () => {
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
-    await seedSampleWorkspace();
+    await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
     expect(state.project?.key).toBe("NWP");
     expect(state.issues).toHaveLength(12);
 
@@ -201,43 +218,98 @@ describe("sample workspace seed and reset", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(state.project).toBeNull();
     expect(state.issues).toHaveLength(0);
+    expect(mockRequestJira).toHaveBeenCalledWith(
+      expect.objectContaining({ value: "/rest/api/3/project/NWP?enableUndo=false" }),
+      expect.objectContaining({ method: "DELETE" }),
+    );
 
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
-    const reseeded = await seedSampleWorkspace();
-    expect(reseeded).toMatchObject({ projectKey: "NWP", created: true, proposedDecisions: 4 });
+    const reseeded = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
+    expect(reseeded).toMatchObject({ projectKey: "NWP", created: true, workItemsCreated: 12 });
     expect(state.issues).toHaveLength(12);
   });
 
-  test("forwards captured decisions to recorder and handles sites without security schemes", async () => {
-    state.securityStatus = 403;
+  test("records DEC-3 multi-scope, confirms DEC-5 accepted, and forwards config:scopes mappings", async () => {
     const recorded: RecordDecisionInput[] = [];
+    const confirmed: ConfirmDecisionInput[] = [];
+    const scopeMappings: ScopeMapping[] = [];
+    let seq = 1;
 
     const res = await seedSampleWorkspace({
-      leadAccountId: "acc-custom",
+      ctx: { accountId: "acc-custom" },
       recordDecision: async (_ctx, input) => {
         recorded.push(input);
+        return { decision: { id: `DEC-${seq++}` } };
+      },
+      confirmDecision: async (_ctx, input) => {
+        confirmed.push(input);
+      },
+      setScopeMappings: async (_ctx, mappings) => {
+        scopeMappings.push(...mappings);
+      },
+    });
+
+    expect(res).toMatchObject({
+      projectKey: "NWP",
+      created: true,
+      proposedDecisions: 4,
+      acceptedDecisions: 1,
+      workItemsCreated: 12,
+      restrictedIssueKey: "NWP-9",
+      skippedRestricted: false,
+    });
+    expect(recorded).toHaveLength(5);
+    expect(recorded.map((r) => r.scope)).toEqual([
+      "site",
+      "project:NWP",
+      ["component:NWP/loyalty", "component:NWP/checkout"],
+      "component:NWP/loyalty",
+      "project:NWP",
+    ]);
+    expect(confirmed).toEqual([{ id: "DEC-5" }]);
+    expect(scopeMappings).toEqual([
+      { scopeKey: "component:NWP/loyalty", repoScope: "repo:loyalty-service" },
+      { scopeKey: "component:NWP/checkout", repoScope: "repo:checkout-service" },
+    ]);
+  });
+
+  test("skips restricted item and DEC-5 without leaking on sites lacking issue security schemes", async () => {
+    state.securityStatus = 403;
+    const recorded: RecordDecisionInput[] = [];
+    const confirmed: ConfirmDecisionInput[] = [];
+    let seq = 1;
+
+    const res = await seedSampleWorkspace({
+      leadAccountId: "acc-free-admin",
+      recordDecision: async (_ctx, input) => {
+        recorded.push(input);
+        return { decision: { id: `DEC-${seq++}` } };
+      },
+      confirmDecision: async (_ctx, input) => {
+        confirmed.push(input);
       },
     });
 
     expect(res.created).toBe(true);
     expect(res.proposedDecisions).toBe(4);
-    expect(recorded).toHaveLength(5);
-    expect(recorded.map((r) => r.scope)).toEqual([
-      "site",
-      "project:NWP",
-      "component:NWP/loyalty",
-      "component:NWP/loyalty",
-      "project:NWP",
-    ]);
-
-    const restricted = state.issues.find((i) => i.key === "NWP-9");
-    expect(restricted?.fields.security).toBeUndefined();
+    expect(res.acceptedDecisions).toBe(0);
+    expect(res.workItemsCreated).toBe(11);
+    expect(res.restrictedIssueKey).toBeUndefined();
+    expect(res.skippedRestricted).toBe(true);
+    expect(res.warning).toMatch(/security level/i);
+    expect(state.issues).toHaveLength(11);
+    expect(state.comments).toHaveLength(4);
+    expect(recorded).toHaveLength(4);
+    expect(confirmed).toHaveLength(0);
   });
 
-  test("propagates Jira API errors instead of claiming success", async () => {
+  test("fails when invoking accountId is missing and propagates Jira API errors", async () => {
+    await expect(seedSampleWorkspace()).rejects.toThrow(/accountId/i);
+    expect(state.project).toBeNull();
+
     state.nextProjectPostError = { status: 403, message: "Administer Jira permission required" };
-    await expect(seedSampleWorkspace()).rejects.toThrow(/403/);
+    await expect(seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } })).rejects.toThrow(/403/);
     expect(state.project).toBeNull();
   });
 });

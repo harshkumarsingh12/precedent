@@ -1,5 +1,5 @@
 import api, { route, type APIResponse, type Route } from "@forge/api";
-import type { Ctx, RecordDecisionInput } from "../core/contract";
+import type { ConfirmDecisionInput, Ctx, RecordDecisionInput } from "../core/contract";
 import { core } from "../core/index";
 import { NotImplementedError } from "../shared/errors";
 import {
@@ -7,16 +7,23 @@ import {
   NWP_PROJECT_KEY,
   NWP_PROJECT_NAME,
   NWP_PROJECT_TEMPLATE,
+  NWP_SCOPE_MAPPINGS,
   NWP_WORK_ITEMS,
   toRecordDecisionInput,
+  type ScopeMapping,
 } from "./data";
+
+export type { ScopeMapping } from "./data";
 
 export interface SeedResult {
   projectKey: string;
   created: boolean;
   proposedDecisions: number;
+  acceptedDecisions?: number;
   workItemsCreated?: number;
   restrictedIssueKey?: string;
+  skippedRestricted?: boolean;
+  warning?: string;
 }
 
 export interface ResetResult {
@@ -33,8 +40,11 @@ export interface JiraClient {
 
 export interface SeedOptions {
   jira?: JiraClient;
+  ctx?: Pick<Ctx, "accountId"> & Partial<Pick<Ctx, "origin" | "asUser" | "now">>;
   leadAccountId?: string;
   recordDecision?: (ctx: Ctx, input: RecordDecisionInput) => Promise<unknown>;
+  confirmDecision?: (ctx: Ctx, input: ConfirmDecisionInput) => Promise<unknown>;
+  setScopeMappings?: (ctx: Ctx, mappings: readonly ScopeMapping[]) => Promise<void>;
   now?: number;
 }
 
@@ -100,11 +110,12 @@ async function findProject(jira: JiraClient, key: string): Promise<{ id: string;
   return (await res.json()) as { id: string; key: string };
 }
 
-async function resolveLeadAccountId(jira: JiraClient, explicit?: string): Promise<string> {
-  if (explicit) return explicit;
-  const me = await jiraJson<{ accountId: string }>(jira, route`/rest/api/3/myself`);
-  if (!me?.accountId) throw new Error("Could not resolve Jira accountId for sample project lead.");
-  return me.accountId;
+function resolveLeadAccountId(options: SeedOptions): string {
+  const accountId = options.ctx?.accountId ?? options.leadAccountId;
+  if (!accountId) {
+    throw new Error("Missing invoking accountId in context for sample project lead.");
+  }
+  return accountId;
 }
 
 async function ensureComponents(jira: JiraClient, projectKey: string): Promise<Map<string, string>> {
@@ -155,16 +166,39 @@ async function resolveRestrictedSecurityLevelId(
   return (preferred ?? levels[0])?.id;
 }
 
+function extractDecisionId(result: unknown): string | undefined {
+  if (!result || typeof result !== "object") return undefined;
+  const decision = (result as { decision?: unknown }).decision;
+  if (!decision || typeof decision !== "object") return undefined;
+  const id = (decision as { id?: unknown }).id;
+  return typeof id === "string" && id.trim() ? id : undefined;
+}
+
 async function recordCapturedDecision(
   recorder: (ctx: Ctx, input: RecordDecisionInput) => Promise<unknown>,
   ctx: Ctx,
   input: RecordDecisionInput,
-): Promise<void> {
+): Promise<{ recorded: boolean; decisionId?: string }> {
   try {
-    await recorder(ctx, input);
+    const out = await recorder(ctx, input);
+    return { recorded: true, decisionId: extractDecisionId(out) };
   } catch (err) {
     // Until M2 core storage is implemented, creating the Jira comments completes the Jira side of the seed.
-    if (err instanceof NotImplementedError) return;
+    if (err instanceof NotImplementedError) return { recorded: false };
+    throw err;
+  }
+}
+
+async function confirmSeededDecision(
+  confirmer: (ctx: Ctx, input: ConfirmDecisionInput) => Promise<unknown>,
+  ctx: Ctx,
+  input: ConfirmDecisionInput,
+): Promise<boolean> {
+  try {
+    await confirmer(ctx, input);
+    return true;
+  } catch (err) {
+    if (err instanceof NotImplementedError) return false;
     throw err;
   }
 }
@@ -184,7 +218,7 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     };
   }
 
-  const leadAccountId = await resolveLeadAccountId(jira, options.leadAccountId);
+  const leadAccountId = resolveLeadAccountId(options);
   const project = await jiraJson<{ id: string; key: string }>(jira, route`/rest/api/3/project`, {
     method: "POST",
     body: {
@@ -205,17 +239,28 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
 
   const ctx: Ctx = {
     accountId: leadAccountId,
-    origin: "panel",
-    asUser: true,
-    now: Math.floor((options.now ?? Date.now()) / 1000),
+    origin: options.ctx?.origin ?? "panel",
+    asUser: options.ctx?.asUser ?? true,
+    now: options.ctx?.now ?? Math.floor((options.now ?? Date.now()) / 1000),
   };
+  await options.setScopeMappings?.(ctx, NWP_SCOPE_MAPPINGS);
+
   const recorder = options.recordDecision ?? ((c, input) => core.recordDecision(c, input));
+  const confirmer = options.confirmDecision ?? ((c, input) => core.confirmDecision(c, input));
 
   let workItemsCreated = 0;
   let proposedDecisions = 0;
+  let acceptedDecisions = 0;
   let restrictedIssueKey: string | undefined;
+  let skippedRestricted = false;
 
   for (const item of NWP_WORK_ITEMS) {
+    if (item.restricted && !restrictedSecurityId) {
+      // Never create an unrestricted fallback item or decision on sites without Jira issue security levels.
+      skippedRestricted = true;
+      continue;
+    }
+
     const components = item.components
       .map((name) => componentIds.get(name))
       .filter((id): id is string => Boolean(id))
@@ -248,13 +293,20 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
           body: { body: toAdf(item.decision.comment) },
         },
       );
-      await recordCapturedDecision(
+      const { recorded, decisionId } = await recordCapturedDecision(
         recorder,
         ctx,
         toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
       );
-      if (!item.decision.restricted) {
-        proposedDecisions += 1;
+      if (recorded) {
+        if (item.decision.confirmOnSeed) {
+          const confirmed = await confirmSeededDecision(confirmer, ctx, {
+            id: decisionId ?? item.decision.idHint,
+          });
+          if (confirmed) acceptedDecisions += 1;
+        } else if (!item.decision.restricted) {
+          proposedDecisions += 1;
+        }
       }
     }
   }
@@ -263,8 +315,16 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     projectKey: NWP_PROJECT_KEY,
     created: true,
     proposedDecisions,
+    acceptedDecisions,
     workItemsCreated,
     restrictedIssueKey,
+    skippedRestricted,
+    ...(skippedRestricted
+      ? {
+          warning:
+            "Skipped restricted sample item and DEC-5 because no Jira issue security level is configured on this site.",
+        }
+      : {}),
   };
 }
 
@@ -279,14 +339,14 @@ export async function resetSampleWorkspace(options: ResetOptions = {}): Promise<
     return { projectKey: NWP_PROJECT_KEY, reset: false };
   }
 
-  const res = await jira.requestJira(route`/rest/api/3/project/${NWP_PROJECT_KEY}`, {
+  const res = await jira.requestJira(route`/rest/api/3/project/${NWP_PROJECT_KEY}?enableUndo=false`, {
     method: "DELETE",
     headers: { Accept: "application/json" },
   });
   if (!res.ok) {
     const details = await readErrorBody(res);
     throw new Error(
-      `Jira API DELETE /rest/api/3/project/${NWP_PROJECT_KEY} failed (${res.status}): ${details}`,
+      `Jira API DELETE /rest/api/3/project/${NWP_PROJECT_KEY}?enableUndo=false failed (${res.status}): ${details}`,
     );
   }
   await options.onReset?.();
