@@ -20,17 +20,23 @@ specification §11.6, §16, §21.
 
 1. Create project **Northwind Payments** (`NWP`) with components loyalty, checkout, platform, finance.
 2. Create ~12 work items and comments: four comments containing decisions, two conflicting specs, two look-alikes,
-   one restricted work item holding a fifth decision.
-3. Run capture on the seeded comments so four proposed decisions wait for confirmation.
-4. Show a three-step guide: confirm the decisions, open the conflicting spec, ask the Rovo agent a "why" question.
-5. A second click detects the project and offers Reset.
+   one restricted work item holding a fifth decision (`DEC-5`).
+3. Run capture on the seeded comments so four proposed decisions (`DEC-1`–`DEC-4`) wait for confirmation; confirm
+   `DEC-5` as `accepted` on the restricted work item (when Jira issue security levels are available; skipped cleanly
+   otherwise so `DEC-5` never leaks unrestricted).
+4. Map `component:NWP/loyalty` → `repo:loyalty-service` and `component:NWP/checkout` → `repo:checkout-service` in
+   `config:scopes` via the setup callback.
+5. Show a three-step guide: confirm the decisions, open the conflicting spec, ask the Rovo agent a "why" question.
+6. A second click detects the project and offers Reset (permanently deleting `NWP` with `?enableUndo=false`; Reset is
+   also the recovery path after a partial failure mid-seed).
 
-| Id    | Statement                                                                                     | Kind           | Scope                                         |
-| ----- | --------------------------------------------------------------------------------------------- | -------------- | --------------------------------------------- |
-| DEC-1 | No customer email addresses or phone numbers in application logs.                             | data_policy    | site                                          |
-| DEC-2 | All public API routes are versioned under /v2.                                                | api_convention | project:NWP                                   |
-| DEC-3 | Product services call the payments gateway service. No direct Stripe SDK in product services. | tech_choice    | component:NWP/loyalty, component:NWP/checkout |
-| DEC-4 | Loyalty points never expire.                                                                  | free_text      | component:NWP/loyalty                         |
+| Id    | Statement                                                                                     | Kind           | Scope                                         | Initial status              |
+| ----- | --------------------------------------------------------------------------------------------- | -------------- | --------------------------------------------- | --------------------------- |
+| DEC-1 | No customer email addresses or phone numbers in application logs.                             | data_policy    | site                                          | proposed                    |
+| DEC-2 | All public API routes are versioned under /v2.                                                | api_convention | project:NWP                                   | proposed                    |
+| DEC-3 | Product services call the payments gateway service. No direct Stripe SDK in product services. | tech_choice    | component:NWP/loyalty, component:NWP/checkout | proposed                    |
+| DEC-4 | Loyalty points never expire.                                                                  | free_text      | component:NWP/loyalty                         | proposed                    |
+| DEC-5 | Fraud velocity thresholds remain restricted to risk operations.                               | free_text      | project:NWP                                   | accepted (restricted NWP-9) |
 
 | Work item                                                    | Purpose                                           |
 | ------------------------------------------------------------ | ------------------------------------------------- |
@@ -62,19 +68,20 @@ teammates added; video public, under 5:00, no copyrighted music.
 
 ## Interfaces
 
-`seedSampleWorkspace(): Promise<{ projectKey, created, proposedDecisions }>` in `src/seed/`.
+`seedSampleWorkspace(options?): Promise<{ projectKey, created, proposedDecisions, acceptedDecisions?, workItemsCreated?, restrictedIssueKey?, skippedRestricted?, warning? }>`
+and `resetSampleWorkspace(options?): Promise<{ projectKey, reset }>` in `src/seed/`.
 
 Confirmed minimum `manifest.yml` scopes for sample workspace seed and reset (verified against Jira Cloud REST API v3 OpenAPI specification):
 
 | Operation                                                                      | Jira REST API endpoint(s)                                                                                              | Minimum classic scope       |
 | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | Detect `NWP`, read components, issue types, and security levels                | `GET /rest/api/3/project/{projectIdOrKey}`, `.../components`, `.../securitylevel`, `GET /rest/api/3/issuetype/project` | `read:jira-work`            |
-| Create `NWP` project (`leadAccountId` from `context.accountId`) & Reset delete | `POST /rest/api/3/project`, `DELETE /rest/api/3/project/{projectIdOrKey}`                                              | `manage:jira-configuration` |
+| Create `NWP` project (`leadAccountId` from `context.accountId`) & Reset delete | `POST /rest/api/3/project`, `DELETE /rest/api/3/project/{projectIdOrKey}?enableUndo=false`                             | `manage:jira-configuration` |
 | Create components (`loyalty`, `checkout`, `platform`, `finance`)               | `POST /rest/api/3/component`                                                                                           | `manage:jira-project`       |
-| Create ~12 work items and 4 decision comments                                  | `POST /rest/api/3/issue`, `POST /rest/api/3/issue/{issueIdOrKey}/comment`                                              | `write:jira-work`           |
+| Create ~12 work items and decision comments                                    | `POST /rest/api/3/issue`, `POST /rest/api/3/issue/{issueIdOrKey}/comment`                                              | `write:jira-work`           |
 
 - `read:jira-user` is omitted because the invoking admin's `context.accountId` supplies `leadAccountId` for `POST /rest/api/3/project`.
-- `storage:app` (already in `manifest.yml`) stores Precedent scope mappings, decisions, and evidence.
+- `storage:app` (already in `manifest.yml`) stores Precedent scope mappings (`config:scopes`, populated via the `setScopeMappings` callback in `SeedOptions`), decisions, and evidence.
 
 ## Acceptance criteria
 

@@ -61,3 +61,10 @@ export function methodLabel(r: Pick<CheckResult, "method" | "confidence">): stri
 }
 
 export const decisionTitle = (d: Pick<Decision, "id" | "statement">) => `${d.id}: ${d.statement}`;
+
+export const SAMPLE_WORKSPACE_COPY = {
+  loadAction: "Load sample workspace",
+  resetAction: "Reset sample workspace",
+  recoveryNote:
+    "If loading the sample workspace stops partway through, use Reset sample workspace to delete the partial NWP project before seeding again.",
+} as const;
