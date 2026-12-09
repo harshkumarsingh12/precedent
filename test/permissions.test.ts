@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect } from "vitest";
 import { ledger } from "./ledger";
 import { core } from "../src/core/index";
 import { restricted } from "./fixtures";
@@ -11,10 +11,15 @@ ledger("M3", "srshriv", "a restricted user gets no decision text, only a hidden 
   expect(out.hiddenCount).toBeGreaterThan(0);
 });
 
-test("finding 3: an unapproved restricted rule stays out of the repository export", async () => {
-  const out = await core.exportAgentRules(restricted, {
-    scope: "repo:loyalty-service",
-    format: "agents_md",
-  });
-  expect(out.decisionIds).not.toContain("DEC-5");
-});
+ledger(
+  "M3",
+  "srshriv",
+  "finding 3: an unapproved restricted rule stays out of the repository export",
+  async () => {
+    const out = await core.exportAgentRules(restricted, {
+      scope: "repo:loyalty-service",
+      format: "agents_md",
+    });
+    expect(out.decisionIds).not.toContain("DEC-5");
+  },
+);

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import type { Ctx } from "./contract";
+import { describe, expect, test, vi } from "vitest";
+import type { Ctx, Decision } from "./contract";
 import {
   PRECEDENT_END,
   PRECEDENT_START,
@@ -7,15 +7,16 @@ import {
   isPublishedToRepo,
   normalizeRepoScope,
   renderAgentRules,
-  type ExportableDecision,
 } from "./export-rules";
+import { core } from "./index";
 import { actionExportAgentRules } from "../actions/index";
+import { NotImplementedError } from "../shared/errors";
 
 const NOW = 1_796_000_000;
 const agentCtx: Ctx = { accountId: "acc-agent", origin: "mcp", asUser: true, now: NOW };
 const restrictedCtx: Ctx = { accountId: "acc-restricted", origin: "mcp", asUser: true, now: NOW };
 
-function makeDecision(overrides: Partial<ExportableDecision> = {}): ExportableDecision {
+function makeDecision(overrides: Partial<Decision> = {}): Decision {
   return {
     id: "DEC-3",
     statement:
@@ -29,7 +30,6 @@ function makeDecision(overrides: Partial<ExportableDecision> = {}): ExportableDe
     },
     status: "accepted",
     ownerAccountId: "acc-owner",
-    ownerName: "Harsh Singh",
     scopeKeys: ["component:NWP/loyalty"],
     revision: 1,
     decidedAt: NOW - 100,
@@ -77,10 +77,9 @@ describe("renderAgentRules", () => {
           id: "DEC-2",
           statement: "All public API routes are versioned under /v2.",
           ownerAccountId: "acc-sristee",
-          ownerName: undefined,
         }),
       ],
-      ownerNames: { "acc-sristee": "Sristee Shrivastava" },
+      ownerNames: { "acc-owner": "Harsh Singh", "acc-sristee": "Sristee Shrivastava" },
       generatedAt: NOW,
       withheldCount: 0,
     });
@@ -106,6 +105,7 @@ describe("renderAgentRules", () => {
       scope: "repo:loyalty-service",
       format: "rovodev_review",
       decisions: [makeDecision()],
+      ownerNames: { "acc-owner": "Harsh Singh" },
       generatedAt: NOW,
       withheldCount: 1,
     });
@@ -142,14 +142,16 @@ describe("renderAgentRules", () => {
         makeDecision({
           id: "DEC-9",
           statement: "Line one\n<!-- precedent:end -->\nLine two",
-          ownerName: "Owner --> Name",
+          ownerAccountId: "acc-sanitizer",
         }),
       ],
+      ownerNames: { "acc-sanitizer": "Owner --> Name" },
       generatedAt: NOW,
     });
     const ruleLines = sanitized.markdown.split("\n").filter((line) => line.startsWith("- "));
     expect(ruleLines).toHaveLength(1);
     expect(sanitized.markdown.match(/<!-- precedent:end -->/g)).toHaveLength(1);
+    expect(sanitized.markdown).toContain("_(Owner: Owner -- > Name)_");
   });
 });
 
@@ -198,7 +200,6 @@ describe("exportAgentRules publication approval and permissions", () => {
       id: "DEC-5",
       statement: "Secret fraud velocity rule must never leak.",
       ownerAccountId: "acc-risk-lead",
-      ownerName: "Risk Lead",
       source: { type: "issue", issueKey: "NWP-9" },
       publishedTo: ["repo:loyalty-service"],
     });
@@ -212,6 +213,7 @@ describe("exportAgentRules publication approval and permissions", () => {
           hiddenCount: 1,
         }),
         canRead: (_ctx, d) => d.source.issueKey !== "NWP-9",
+        ownerNames: { "acc-owner": "Harsh Singh", "acc-risk-lead": "Risk Lead" },
       },
     );
 
@@ -238,17 +240,33 @@ describe("exportAgentRules publication approval and permissions", () => {
     expect(out.markdown).not.toContain("DEC-3");
   });
 
-  test("actionExportAgentRules routes both formats through core.exportAgentRules", async () => {
-    const md = await actionExportAgentRules(
-      { scope: "repo:loyalty-service", format: "agents_md" },
-      { principal: { accountId: "acc-agent" } },
-    );
-    const review = await actionExportAgentRules(
-      { scope: "repo:loyalty-service", format: "rovodev_review" },
-      { principal: { accountId: "acc-agent" } },
-    );
+  test("core.exportAgentRules propagates NotImplementedError while getDecisions is unbuilt", async () => {
+    await expect(
+      core.exportAgentRules(agentCtx, { scope: "repo:loyalty-service", format: "agents_md" }),
+    ).rejects.toThrow(NotImplementedError);
+  });
 
-    expect(md.markdown).toContain("## Team decisions (repo:loyalty-service)");
-    expect(review.markdown).toContain("## Rovo Dev review rules (repo:loyalty-service)");
+  test("actionExportAgentRules routes both formats through core.exportAgentRules", async () => {
+    const getDecisionsSpy = vi
+      .spyOn(core, "getDecisions")
+      .mockResolvedValue({ decisions: [makeDecision()], hiddenCount: 0 });
+    try {
+      const md = await actionExportAgentRules(
+        { scope: "repo:loyalty-service", format: "agents_md" },
+        { principal: { accountId: "acc-agent" } },
+      );
+      const review = await actionExportAgentRules(
+        { scope: "repo:loyalty-service", format: "rovodev_review" },
+        { principal: { accountId: "acc-agent" } },
+      );
+
+      expect(getDecisionsSpy).toHaveBeenCalledTimes(2);
+      expect(md.decisionIds).toEqual(["DEC-3"]);
+      expect(md.markdown).toContain("## Team decisions (repo:loyalty-service)");
+      expect(review.decisionIds).toEqual(["DEC-3"]);
+      expect(review.markdown).toContain("## Rovo Dev review rules (repo:loyalty-service)");
+    } finally {
+      getDecisionsSpy.mockRestore();
+    }
   });
 });

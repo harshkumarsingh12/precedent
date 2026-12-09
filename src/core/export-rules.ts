@@ -9,32 +9,19 @@ import type {
 export const PRECEDENT_START = "<!-- precedent:start -->";
 export const PRECEDENT_END = "<!-- precedent:end -->";
 
-/**
- * Decision extended with optional publication and display metadata from spec 0006 without modifying the
- * frozen `Decision` type in `src/core/contract.ts`.
- */
-export interface ExportableDecision extends Decision {
-  /** Repository scopes (`repo:<slug>`) approved for publication on the ledger (finding 3). */
-  publishedTo?: readonly string[];
-  /** Human-readable display name for `ownerAccountId`. */
-  ownerName?: string;
-  /** Explicit readability flag when source access has already been evaluated for the caller. */
-  readable?: boolean;
-}
-
 export interface ExportAgentRulesDeps {
   loadDecisions?: (
     ctx: Ctx,
     repoScope: string,
-  ) => Promise<{ decisions: readonly ExportableDecision[]; hiddenCount: number }>;
-  canRead?: (ctx: Ctx, decision: ExportableDecision) => boolean | Promise<boolean>;
+  ) => Promise<{ decisions: readonly Decision[]; hiddenCount: number }>;
+  canRead?: (ctx: Ctx, decision: Decision) => boolean | Promise<boolean>;
   ownerNames?: Readonly<Record<string, string>>;
 }
 
 export interface RenderAgentRulesParams {
   scope: string;
   format: AgentRulesFormat;
-  decisions: readonly ExportableDecision[];
+  decisions: readonly Decision[];
   generatedAt: number;
   withheldCount?: number;
   ownerNames?: Readonly<Record<string, string>>;
@@ -56,10 +43,7 @@ export function normalizeRepoScope(scope: string): string {
 }
 
 /** Returns true only when `decision` is approved for publication to `repoScope` (finding 3). */
-export function isPublishedToRepo(
-  decision: Pick<ExportableDecision, "publishedTo">,
-  repoScope: string,
-): boolean {
+export function isPublishedToRepo(decision: Pick<Decision, "publishedTo">, repoScope: string): boolean {
   const target = normalizeRepoScope(repoScope);
   const targetSlug = target.slice("repo:".length);
   return (decision.publishedTo ?? []).some((entry) => {
@@ -72,9 +56,8 @@ function cleanSingleLine(value: string): string {
   return value.replace(/\s+/g, " ").replace(/<!--/g, "< !--").replace(/-->/g, "-- >").trim();
 }
 
-function ownerLabel(decision: ExportableDecision, ownerNames?: Readonly<Record<string, string>>): string {
+function ownerLabel(decision: Decision, ownerNames?: Readonly<Record<string, string>>): string {
   const raw =
-    decision.ownerName ??
     (decision.ownerAccountId ? ownerNames?.[decision.ownerAccountId] : undefined) ??
     decision.ownerAccountId ??
     "Unknown owner";
@@ -82,7 +65,7 @@ function ownerLabel(decision: ExportableDecision, ownerNames?: Readonly<Record<s
 }
 
 function formatRuleLine(
-  decision: ExportableDecision,
+  decision: Decision,
   format: AgentRulesFormat,
   ownerNames?: Readonly<Record<string, string>>,
 ): string {
@@ -155,7 +138,7 @@ export async function exportAgentRules(
     ? await deps.loadDecisions(ctx, repoScope)
     : { decisions: [], hiddenCount: 0 };
 
-  const visiblePublished: ExportableDecision[] = [];
+  const visiblePublished: Decision[] = [];
   let withheld = Math.max(0, hiddenCount);
 
   for (const decision of decisions) {
@@ -166,15 +149,8 @@ export async function exportAgentRules(
       continue;
     }
 
-    let readable: boolean;
-    if (decision.readable !== undefined) {
-      readable = decision.readable;
-    } else if (deps.canRead) {
-      readable = await deps.canRead(ctx, decision);
-    } else {
-      // Fail closed when no user context is present so restricted decisions cannot leak.
-      readable = ctx.asUser;
-    }
+    // Fail closed when no acting user context is present so restricted decisions cannot leak.
+    const readable = deps.canRead ? await deps.canRead(ctx, decision) : ctx.asUser;
 
     if (!readable) {
       withheld += 1;

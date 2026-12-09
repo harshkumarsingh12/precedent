@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { actionGetDecisions, scopeOf } from "./index";
+import { actionExportAgentRules, actionGetDecisions, scopeOf } from "./index";
 
 test("a missing scope falls back to the Jira project the action was invoked from", () => {
   expect(scopeOf({ context: { jira: { projectKey: "PREC" } } })).toBe("PREC");
@@ -19,4 +19,19 @@ test("spike: get-decisions answers with the sample decisions while the core is u
   expect(line).toMatchObject({ spike: "action", action: "get-decisions", hasUser: true });
   expect(JSON.stringify(line)).not.toContain("acc-1"); // never log account ids
   log.mockRestore();
+});
+
+test("export-agent-rules rejects missing scope instead of falling back to the Jira project", async () => {
+  await expect(
+    actionExportAgentRules(
+      { context: { jira: { projectKey: "NWP" } } },
+      { principal: { accountId: "acc-1" } },
+    ),
+  ).rejects.toThrow(/Invalid repository scope/);
+  await expect(actionExportAgentRules({}, { principal: { accountId: "acc-1" } })).rejects.toThrow(
+    /Invalid repository scope/,
+  );
+  await expect(
+    actionExportAgentRules({ scope: "project:NWP" }, { principal: { accountId: "acc-1" } }),
+  ).rejects.toThrow(/Invalid repository scope/);
 });

@@ -67,11 +67,17 @@ export const actionRecordDecision = (p: Payload, c?: ForgeInvocationContext) =>
     source: { type: "agent" },
   });
 
-export const actionExportAgentRules = (p: Payload, c?: ForgeInvocationContext) =>
-  core.exportAgentRules(toCtx(c ?? p.context, origin(p)), {
-    scope: scopeOf(p),
+/** Export requires an explicit repository scope; missing scope never falls back to the Jira project (spec 0006). */
+export const actionExportAgentRules = async (p: Payload, c?: ForgeInvocationContext) => {
+  const scope = str(p.scope);
+  if (!scope) {
+    throw new Error("Invalid repository scope: expected repo:<slug>.");
+  }
+  return core.exportAgentRules(toCtx(c ?? p.context, origin(p)), {
+    scope,
     format: (str(p.format) === "rovodev_review" ? "rovodev_review" : "agents_md") as AgentRulesFormat,
   });
+};
 
 export const actionExplainDecision = (p: Payload, c?: ForgeInvocationContext) =>
   core.explainDecision(toCtx(c ?? p.context, origin(p)), { query: str(p.query) });

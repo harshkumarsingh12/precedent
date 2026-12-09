@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect } from "vitest";
 import { ledger } from "./ledger";
 import { core } from "../src/core/index";
 import { agent } from "./fixtures";
@@ -11,10 +11,15 @@ ledger("M3", "harshkumarsingh12", "get_decisions over MCP returns accepted decis
   expect(out.decisions.length).toBeGreaterThan(0);
 });
 
-test("export_agent_rules renders a block between the precedent markers", async () => {
-  const out = await core.exportAgentRules(agent, { scope: "repo:loyalty-service", format: "agents_md" });
-  expect(out.markdown).toMatch(/^<!-- precedent:start -->[\s\S]*<!-- precedent:end -->$/m);
-});
+ledger(
+  "M3",
+  "hoursgotviral-dev",
+  "export_agent_rules renders a block between the precedent markers",
+  async () => {
+    const out = await core.exportAgentRules(agent, { scope: "repo:loyalty-service", format: "agents_md" });
+    expect(out.markdown).toMatch(/^<!-- precedent:start -->[\s\S]*<!-- precedent:end -->$/m);
+  },
+);
 
 ledger("M3", "harshkumarsingh12", "finding 9: agent diff checks are labelled advisory", async () => {
   const out = await core.checkProposal(agent, {

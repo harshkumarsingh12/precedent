@@ -50,14 +50,7 @@ export const core: CoreService = {
   },
   async exportAgentRules(ctx, input) {
     return exportAgentRules(ctx, input, {
-      loadDecisions: async (c, scope) => {
-        try {
-          return await core.getDecisions(c, { scope, status: "accepted" });
-        } catch (err) {
-          if (err instanceof NotImplementedError) return { decisions: [], hiddenCount: 0 };
-          throw err;
-        }
-      },
+      loadDecisions: (c, scope) => core.getDecisions(c, { scope, status: "accepted" }),
     });
   },
   async getIssueState() {
