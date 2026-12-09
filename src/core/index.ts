@@ -1,4 +1,5 @@
 import type { CoreService } from "./contract";
+import { exportAgentRules } from "./export-rules";
 import { NotImplementedError } from "../shared/errors";
 
 /**
@@ -47,12 +48,10 @@ export const core: CoreService = {
       "docs/specs/0006-agents-and-mcp.md",
     );
   },
-  async exportAgentRules() {
-    throw new NotImplementedError(
-      "exportAgentRules",
-      "hoursgotviral-dev",
-      "docs/specs/0006-agents-and-mcp.md",
-    );
+  async exportAgentRules(ctx, input) {
+    return exportAgentRules(ctx, input, {
+      loadDecisions: (c, scope) => core.getDecisions(c, { scope, status: "accepted" }),
+    });
   },
   async getIssueState() {
     throw new NotImplementedError("getIssueState", "harshkumarsingh12", "docs/specs/0002-core-service.md");
