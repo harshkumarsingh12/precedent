@@ -56,6 +56,10 @@ export interface Decision {
   source: DecisionSource;
   /** Extraction confidence for captured candidates; 1 for manual. */
   confidence: number;
+  /** Repository scopes (`repo:<slug>`) approved for agent rules export on the ledger (spec 0006, finding 3). */
+  publishedTo?: ScopeKey[];
+  /** Last decision revision published to each repository scope, used to detect out-of-date rules (spec 0006, 0008). */
+  publishedRevisions?: Record<ScopeKey, number>;
 }
 
 export interface Evidence {
