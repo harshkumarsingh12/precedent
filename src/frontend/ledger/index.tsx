@@ -385,7 +385,10 @@ const App = () => {
   const [input, setInput] = useState<LedgerInput>({ status: "loading" });
   const [filters, setFilters] = useState<LedgerFilters>(DEFAULT_FILTERS);
   const [publishTargetId, setPublishTargetId] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ appearance: "success" | "error"; text: string } | null>(null);
+  const [banner, setBanner] = useState<{
+    appearance: "success" | "information" | "error";
+    text: string;
+  } | null>(null);
 
   const reload = useCallback(() => {
     setInput({ status: "loading" });
@@ -417,7 +420,11 @@ const App = () => {
       });
       setPublishTargetId(null);
     } else if (!result.ok) {
-      setBanner({ appearance: "error", text: result.message });
+      setBanner({
+        appearance: /not available yet/i.test(result.message) ? "information" : "error",
+        text: result.message,
+      });
+      setPublishTargetId(null);
     }
   };
 

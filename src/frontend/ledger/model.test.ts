@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
+import { owner } from "../../../test/fixtures";
 import { MOCK_LEDGER, type LedgerData, type MockLedgerState } from "../mock";
 import { NotImplementedError } from "../../shared/errors";
 import { repoSlug, STATUS_LABEL, toRepoScope } from "../shared/copy";
-import { loadLedger, updateRepositoryPublication } from "./load";
+import { loadLedger, resolveLedger, updateRepositoryPublication } from "./load";
 import {
   DEFAULT_FILTERS,
   applyPublishUpdate,
@@ -214,18 +215,37 @@ describe("ledger loader and copy helpers", () => {
     expect(STATUS_LABEL.accepted).toBe("Accepted");
   });
 
-  test("loadLedger falls back to mock data when resolver is unbuilt and surfaces real errors", async () => {
-    const unbuilt = async () => {
+  test("resolveLedger and loadLedger default to empty when unbuilt and propagate real errors", async () => {
+    const unbuiltCore = {
+      getDecisions: async () => {
+        throw new NotImplementedError("getDecisions", "harshkumarsingh12", "docs/specs/0002-core-service.md");
+      },
+    };
+    expect(await resolveLedger(unbuiltCore, owner, undefined)).toBe(MOCK_LEDGER.empty);
+    expect(await resolveLedger(unbuiltCore, owner, "nonsense")).toBe(MOCK_LEDGER.empty);
+    expect(await resolveLedger(unbuiltCore, owner, "restricted")).toBe(MOCK_LEDGER.restricted);
+
+    const brokenCore = {
+      getDecisions: async () => Promise.reject(new Error("storage down")),
+    };
+    await expect(resolveLedger(brokenCore, owner)).rejects.toThrow("storage down");
+
+    const unbuiltInvoke = async () => {
       throw new NotImplementedError("getLedger", "harshkumarsingh12", "docs/specs/0008-ui.md");
     };
-    const data: LedgerData = await loadLedger(unbuilt, "restricted");
-    expect(data).toBe(MOCK_LEDGER.restricted);
+    const defaultData: LedgerData = await loadLedger(unbuiltInvoke, undefined);
+    expect(defaultData).toBe(MOCK_LEDGER.empty);
+    expect(await loadLedger(unbuiltInvoke, "restricted")).toBe(MOCK_LEDGER.restricted);
+
+    const missingResolver = async () =>
+      Promise.reject(new Error("Resolver has no definition for 'getLedger'."));
+    await expect(loadLedger(missingResolver)).rejects.toThrow("Resolver has no definition");
 
     const broken = async () => Promise.reject(new Error("storage unavailable"));
     await expect(loadLedger(broken)).rejects.toThrow("storage unavailable");
   });
 
-  test("updateRepositoryPublication updates local state when unbuilt and returns error on failure", async () => {
+  test("updateRepositoryPublication reports not available yet when unbuilt and succeeds only on backend ok", async () => {
     const unbuilt = async () => {
       throw new NotImplementedError(
         "publishDecisionToRepo",
@@ -233,7 +253,34 @@ describe("ledger loader and copy helpers", () => {
         "docs/specs/0006-agents-and-mcp.md",
       );
     };
-    const ok = await updateRepositoryPublication(unbuilt, MOCK_LEDGER.ready, {
+    const unavailable = await updateRepositoryPublication(unbuilt, MOCK_LEDGER.ready, {
+      type: "publish",
+      decisionId: "DEC-2",
+      repoSlug: "loyalty-service",
+    });
+    expect(unavailable).toEqual({
+      ok: false,
+      message: "This action is not available yet. It arrives with the core service.",
+    });
+
+    const backendUnavailable = async <T = unknown>() =>
+      ({
+        ok: false,
+        message: "This action is not available yet. It arrives with the core service.",
+      }) as T;
+    expect(
+      await updateRepositoryPublication(backendUnavailable, MOCK_LEDGER.ready, {
+        type: "publish",
+        decisionId: "DEC-2",
+        repoSlug: "loyalty-service",
+      }),
+    ).toEqual({
+      ok: false,
+      message: "This action is not available yet. It arrives with the core service.",
+    });
+
+    const backendOk = async <T = unknown>() => ({ ok: true }) as T;
+    const ok = await updateRepositoryPublication(backendOk, MOCK_LEDGER.ready, {
       type: "publish",
       decisionId: "DEC-2",
       repoSlug: "loyalty-service",

@@ -1,7 +1,9 @@
 import Resolver from "@forge/resolver";
 import { core } from "./core/index";
+import { NotImplementedError } from "./shared/errors";
 import { toCtx } from "./shared/context";
 import { loadPanel, runAction } from "./frontend/panel/load";
+import { resolveLedger } from "./frontend/ledger/load";
 
 /** Backend for the UI Kit screens (panel, badge, ledger, setup). Every call goes through core. */
 const resolver = new Resolver();
@@ -47,6 +49,22 @@ resolver.define("supersedeDecision", ({ payload, context }) =>
 
 resolver.define("confirmDecision", ({ payload, context }) =>
   runAction(() => core.confirmDecision(toCtx(context, "panel"), { id: str(payload.id) })),
+);
+
+/** Decisions and publication state for the Decision Ledger screen (spec 0008). */
+resolver.define("getLedger", ({ context }) => resolveLedger(core, toCtx(context, "panel")));
+
+/** Per-repository publication approval on the ledger (spec 0006, finding 3). */
+resolver.define("publishDecisionToRepo", ({ payload, context }) =>
+  runAction(async () => {
+    void toCtx(context, "panel");
+    void str(payload.decisionId);
+    throw new NotImplementedError(
+      "publishDecisionToRepo",
+      "hoursgotviral-dev",
+      "docs/specs/0006-agents-and-mcp.md",
+    );
+  }),
 );
 
 export const handler = resolver.getDefinitions();

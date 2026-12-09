@@ -133,8 +133,6 @@ export type MockState = keyof typeof MOCK_PANEL;
 export const isMockState = (s: unknown): s is MockState => typeof s === "string" && s in MOCK_PANEL;
 
 export interface LedgerDecision extends Decision {
-  publishedTo?: string[];
-  publishedRevisions?: Record<string, number>;
   openConflicts?: number;
   ownerName?: string;
 }
