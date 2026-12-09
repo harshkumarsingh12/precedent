@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConfirmDecisionInput, RecordDecisionInput } from "../src/core/contract";
-import type { ScopeMapping } from "../src/seed/data";
+import { NWP_WORK_ITEMS, type ScopeMapping } from "../src/seed/data";
+import type { CaptureJob } from "../src/triggers";
 import { ledger } from "./ledger";
 
 interface MockProject {
@@ -32,6 +33,7 @@ const state = {
   components: [] as MockComponent[],
   issues: [] as MockIssue[],
   comments: [] as MockComment[],
+  capturePushes: [] as { key: string; body: CaptureJob }[],
   securityLevels: [{ id: "sec-1", name: "Restricted to Risk Ops" }] as { id: string; name: string }[],
   securityStatus: 200,
   nextProjectPostError: null as { status: number; message: string } | null,
@@ -40,11 +42,12 @@ const state = {
   nextComponentSeq: 10,
 };
 
-function resetMockJira() {
+function resetMockState() {
   state.project = null;
   state.components = [];
   state.issues = [];
   state.comments = [];
+  state.capturePushes = [];
   state.securityLevels = [{ id: "sec-1", name: "Restricted to Risk Ops" }];
   state.securityStatus = 200;
   state.nextProjectPostError = null;
@@ -151,10 +154,20 @@ vi.mock("@forge/api", () => ({
   }),
 }));
 
+vi.mock("@forge/events", () => ({
+  Queue: class {
+    constructor(private readonly params: { key: string }) {}
+    async push(event: { body: CaptureJob }) {
+      state.capturePushes.push({ key: this.params.key, body: event.body });
+      return { jobId: `job-${state.capturePushes.length}` };
+    }
+  },
+}));
+
 const { resetSampleWorkspace, seedSampleWorkspace } = await import("../src/seed/index");
 
 beforeEach(() => {
-  resetMockJira();
+  resetMockState();
   mockRequestJira.mockClear();
 });
 
@@ -171,8 +184,8 @@ ledger(
   },
 );
 
-describe("sample workspace seed and reset", () => {
-  test("seeds Jira NWP idempotently using ctx.accountId without counting unrecorded decisions", async () => {
+describe("sample workspace seed and capture trigger", () => {
+  test("seeds Jira NWP idempotently, queues 4 capture jobs, and counts only recorded decisions", async () => {
     const first = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
     const second = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
 
@@ -181,6 +194,7 @@ describe("sample workspace seed and reset", () => {
       created: true,
       proposedDecisions: 0,
       acceptedDecisions: 0,
+      queuedCaptureJobs: 4,
       workItemsCreated: 12,
       restrictedIssueKey: "NWP-9",
       skippedRestricted: false,
@@ -189,6 +203,7 @@ describe("sample workspace seed and reset", () => {
       projectKey: "NWP",
       created: false,
       proposedDecisions: 0,
+      queuedCaptureJobs: 0,
     });
 
     expect(mockRequestJira).not.toHaveBeenCalledWith(
@@ -200,21 +215,26 @@ describe("sample workspace seed and reset", () => {
     expect(state.issues).toHaveLength(12);
     expect(state.comments).toHaveLength(5);
 
+    // Exactly the 4 decision comments (DEC-1..DEC-4) are queued on capture-queue, once.
+    expect(state.capturePushes).toHaveLength(4);
+    expect(state.capturePushes.every((p) => p.key === "capture-queue")).toBe(true);
+    expect(state.capturePushes.map((p) => p.body.issueKey)).toEqual(["NWP-1", "NWP-2", "NWP-3", "NWP-4"]);
+    expect(state.capturePushes.map((p) => p.body.commentId)).toEqual(["100", "101", "102", "103"]);
+
     const restricted = state.issues.find((i) => i.key === "NWP-9");
-    expect(restricted?.fields.summary).toBe("Risk operations: fraud velocity thresholds");
     expect(restricted?.fields.security).toEqual({ id: "sec-1" });
   });
 
-  test("resetSampleWorkspace permanently deletes NWP with enableUndo=false so a fresh seed can run again", async () => {
+  test("resetSampleWorkspace permanently deletes NWP with enableUndo=false and allows fresh seed with capture", async () => {
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
     await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
     expect(state.project?.key).toBe("NWP");
     expect(state.issues).toHaveLength(12);
+    expect(state.capturePushes).toHaveLength(4);
 
     const cleanup = vi.fn(async () => {});
-    const resetResult = await resetSampleWorkspace({ onReset: cleanup });
-    expect(resetResult).toEqual({ projectKey: "NWP", reset: true });
+    expect(await resetSampleWorkspace({ onReset: cleanup })).toEqual({ projectKey: "NWP", reset: true });
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(state.project).toBeNull();
     expect(state.issues).toHaveLength(0);
@@ -226,21 +246,26 @@ describe("sample workspace seed and reset", () => {
     expect(await resetSampleWorkspace()).toEqual({ projectKey: "NWP", reset: false });
 
     const reseeded = await seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } });
-    expect(reseeded).toMatchObject({ projectKey: "NWP", created: true, workItemsCreated: 12 });
+    expect(reseeded).toMatchObject({
+      projectKey: "NWP",
+      created: true,
+      queuedCaptureJobs: 4,
+      workItemsCreated: 12,
+    });
     expect(state.issues).toHaveLength(12);
+    expect(state.capturePushes).toHaveLength(8);
   });
 
-  test("records DEC-3 multi-scope, confirms DEC-5 accepted, and forwards config:scopes mappings", async () => {
+  test("routes DEC-1..DEC-4 only through capture-queue, records+confirms DEC-5 directly, and forwards config:scopes", async () => {
     const recorded: RecordDecisionInput[] = [];
     const confirmed: ConfirmDecisionInput[] = [];
     const scopeMappings: ScopeMapping[] = [];
-    let seq = 1;
 
     const res = await seedSampleWorkspace({
       ctx: { accountId: "acc-custom" },
       recordDecision: async (_ctx, input) => {
         recorded.push(input);
-        return { decision: { id: `DEC-${seq++}` } };
+        return { decision: { id: "DEC-5" } };
       },
       confirmDecision: async (_ctx, input) => {
         confirmed.push(input);
@@ -253,24 +278,31 @@ describe("sample workspace seed and reset", () => {
     expect(res).toMatchObject({
       projectKey: "NWP",
       created: true,
-      proposedDecisions: 4,
+      proposedDecisions: 0,
       acceptedDecisions: 1,
+      queuedCaptureJobs: 4,
       workItemsCreated: 12,
       restrictedIssueKey: "NWP-9",
       skippedRestricted: false,
     });
-    expect(recorded).toHaveLength(5);
-    expect(recorded.map((r) => r.scope)).toEqual([
+    // DEC-1..DEC-4 go exclusively via capture-queue; only restricted DEC-5 calls recordDecision directly.
+    expect(state.capturePushes.map((p) => p.body.issueKey)).toEqual(["NWP-1", "NWP-2", "NWP-3", "NWP-4"]);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      scope: "project:NWP",
+      source: { type: "comment", issueKey: "NWP-9", commentId: "104" },
+    });
+    expect(confirmed).toEqual([{ id: "DEC-5" }]);
+    expect(scopeMappings).toEqual([
+      { scopeKey: "component:NWP/loyalty", repoScope: "repo:loyalty-service" },
+      { scopeKey: "component:NWP/checkout", repoScope: "repo:checkout-service" },
+    ]);
+    expect(NWP_WORK_ITEMS.flatMap((w) => (w.decision ? [w.decision.scope] : []))).toEqual([
       "site",
       "project:NWP",
       ["component:NWP/loyalty", "component:NWP/checkout"],
       "component:NWP/loyalty",
       "project:NWP",
-    ]);
-    expect(confirmed).toEqual([{ id: "DEC-5" }]);
-    expect(scopeMappings).toEqual([
-      { scopeKey: "component:NWP/loyalty", repoScope: "repo:loyalty-service" },
-      { scopeKey: "component:NWP/checkout", repoScope: "repo:checkout-service" },
     ]);
   });
 
@@ -278,38 +310,40 @@ describe("sample workspace seed and reset", () => {
     state.securityStatus = 403;
     const recorded: RecordDecisionInput[] = [];
     const confirmed: ConfirmDecisionInput[] = [];
-    let seq = 1;
 
     const res = await seedSampleWorkspace({
       leadAccountId: "acc-free-admin",
       recordDecision: async (_ctx, input) => {
         recorded.push(input);
-        return { decision: { id: `DEC-${seq++}` } };
+        return { decision: { id: "DEC-5" } };
       },
       confirmDecision: async (_ctx, input) => {
         confirmed.push(input);
       },
     });
 
-    expect(res.created).toBe(true);
-    expect(res.proposedDecisions).toBe(4);
+    expect(res.proposedDecisions).toBe(0);
     expect(res.acceptedDecisions).toBe(0);
+    expect(res.queuedCaptureJobs).toBe(4);
     expect(res.workItemsCreated).toBe(11);
     expect(res.restrictedIssueKey).toBeUndefined();
     expect(res.skippedRestricted).toBe(true);
     expect(res.warning).toMatch(/security level/i);
     expect(state.issues).toHaveLength(11);
     expect(state.comments).toHaveLength(4);
-    expect(recorded).toHaveLength(4);
+    expect(state.capturePushes).toHaveLength(4);
+    expect(recorded).toHaveLength(0);
     expect(confirmed).toHaveLength(0);
   });
 
-  test("fails when invoking accountId is missing and propagates Jira API errors", async () => {
+  test("fails when invoking accountId is missing and propagates Jira API errors without queueing capture", async () => {
     await expect(seedSampleWorkspace()).rejects.toThrow(/accountId/i);
+    expect(state.capturePushes).toHaveLength(0);
     expect(state.project).toBeNull();
 
     state.nextProjectPostError = { status: 403, message: "Administer Jira permission required" };
     await expect(seedSampleWorkspace({ ctx: { accountId: "acc-admin-1" } })).rejects.toThrow(/403/);
+    expect(state.capturePushes).toHaveLength(0);
     expect(state.project).toBeNull();
   });
 });

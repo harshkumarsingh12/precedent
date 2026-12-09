@@ -1,7 +1,9 @@
 import api, { route, type APIResponse, type Route } from "@forge/api";
+import { Queue } from "@forge/events";
 import type { ConfirmDecisionInput, Ctx, RecordDecisionInput } from "../core/contract";
 import { core } from "../core/index";
 import { NotImplementedError } from "../shared/errors";
+import { CAPTURE_QUEUE, type CaptureJob } from "../triggers";
 import {
   NWP_COMPONENTS,
   NWP_PROJECT_KEY,
@@ -20,6 +22,7 @@ export interface SeedResult {
   created: boolean;
   proposedDecisions: number;
   acceptedDecisions?: number;
+  queuedCaptureJobs?: number;
   workItemsCreated?: number;
   restrictedIssueKey?: string;
   skippedRestricted?: boolean;
@@ -42,6 +45,7 @@ export interface SeedOptions {
   jira?: JiraClient;
   ctx?: Pick<Ctx, "accountId"> & Partial<Pick<Ctx, "origin" | "asUser" | "now">>;
   leadAccountId?: string;
+  enqueueCapture?: (job: CaptureJob) => Promise<unknown>;
   recordDecision?: (ctx: Ctx, input: RecordDecisionInput) => Promise<unknown>;
   confirmDecision?: (ctx: Ctx, input: ConfirmDecisionInput) => Promise<unknown>;
   setScopeMappings?: (ctx: Ctx, mappings: readonly ScopeMapping[]) => Promise<void>;
@@ -183,7 +187,7 @@ async function recordCapturedDecision(
     const out = await recorder(ctx, input);
     return { recorded: true, decisionId: extractDecisionId(out) };
   } catch (err) {
-    // Until M2 core storage is implemented, creating the Jira comments completes the Jira side of the seed.
+    // Until M2 core storage is wired, capture-queue holds the comment job for async extraction.
     if (err instanceof NotImplementedError) return { recorded: false };
     throw err;
   }
@@ -205,7 +209,11 @@ async function confirmSeededDecision(
 
 /**
  * One-click Northwind Payments (`NWP`) sample workspace (spec 0010).
- * Idempotent: if `NWP` already exists, creates nothing and returns `{ projectKey: "NWP", created: false, proposedDecisions: 0 }`.
+ * Idempotent: a second run detects `NWP` and creates/queues nothing.
+ *
+ * Triggers suppress `selfGenerated: true` app comments (`src/triggers.ts`), so seeding queues DEC-1–DEC-4 comments
+ * once onto `capture-queue` (without duplicate direct `recordDecision` calls) and records + confirms DEC-5 when
+ * issue security levels exist.
  */
 export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<SeedResult> {
   const jira = options.jira ?? api.asUser();
@@ -215,9 +223,11 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
       projectKey: NWP_PROJECT_KEY,
       created: false,
       proposedDecisions: 0,
+      queuedCaptureJobs: 0,
     };
   }
 
+  const nowMs = options.now ?? Date.now();
   const leadAccountId = resolveLeadAccountId(options);
   const project = await jiraJson<{ id: string; key: string }>(jira, route`/rest/api/3/project`, {
     method: "POST",
@@ -241,16 +251,20 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     accountId: leadAccountId,
     origin: options.ctx?.origin ?? "panel",
     asUser: options.ctx?.asUser ?? true,
-    now: options.ctx?.now ?? Math.floor((options.now ?? Date.now()) / 1000),
+    now: options.ctx?.now ?? Math.floor(nowMs / 1000),
   };
   await options.setScopeMappings?.(ctx, NWP_SCOPE_MAPPINGS);
 
+  const captureQueue = new Queue<CaptureJob>({ key: CAPTURE_QUEUE });
+  const enqueueCapture = options.enqueueCapture ?? ((job: CaptureJob) => captureQueue.push({ body: job }));
   const recorder = options.recordDecision ?? ((c, input) => core.recordDecision(c, input));
   const confirmer = options.confirmDecision ?? ((c, input) => core.confirmDecision(c, input));
 
   let workItemsCreated = 0;
-  let proposedDecisions = 0;
+  // DEC-1..DEC-4 capture runs asynchronously via capture-queue (not pre-counted synchronously).
+  const proposedDecisions = 0;
   let acceptedDecisions = 0;
+  let queuedCaptureJobs = 0;
   let restrictedIssueKey: string | undefined;
   let skippedRestricted = false;
 
@@ -293,19 +307,26 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
           body: { body: toAdf(item.decision.comment) },
         },
       );
-      const { recorded, decisionId } = await recordCapturedDecision(
-        recorder,
-        ctx,
-        toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
-      );
-      if (recorded) {
-        if (item.decision.confirmOnSeed) {
+      if (!item.decision.restricted) {
+        // Route DEC-1..DEC-4 exclusively through capture-queue so each comment creates one proposal.
+        await enqueueCapture({
+          issueKey: createdIssue.key,
+          commentId: createdComment.id,
+          queuedAt: nowMs,
+        });
+        queuedCaptureJobs += 1;
+      } else {
+        // Restricted DEC-5 is recorded and confirmed directly rather than queued through public capture.
+        const { recorded, decisionId } = await recordCapturedDecision(
+          recorder,
+          ctx,
+          toRecordDecisionInput(item.decision, createdIssue.key, createdComment.id),
+        );
+        if (recorded && item.decision.confirmOnSeed) {
           const confirmed = await confirmSeededDecision(confirmer, ctx, {
             id: decisionId ?? item.decision.idHint,
           });
           if (confirmed) acceptedDecisions += 1;
-        } else if (!item.decision.restricted) {
-          proposedDecisions += 1;
         }
       }
     }
@@ -316,6 +337,7 @@ export async function seedSampleWorkspace(options: SeedOptions = {}): Promise<Se
     created: true,
     proposedDecisions,
     acceptedDecisions,
+    queuedCaptureJobs,
     workItemsCreated,
     restrictedIssueKey,
     skippedRestricted,
