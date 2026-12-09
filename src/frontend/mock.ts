@@ -1,4 +1,4 @@
-import type { CheckResult, Decision, IssueStateOutput } from "../core/contract";
+import type { CheckResult, Decision, InconclusiveReason, IssueStateOutput } from "../core/contract";
 import type { PanelData } from "./panel/model";
 
 /**
@@ -131,3 +131,78 @@ export const MOCK_PANEL = {
 export type MockState = keyof typeof MOCK_PANEL;
 
 export const isMockState = (s: unknown): s is MockState => typeof s === "string" && s in MOCK_PANEL;
+
+export interface LedgerDecision extends Decision {
+  openConflicts?: number;
+  ownerName?: string;
+}
+
+export interface LedgerData {
+  decisions: LedgerDecision[];
+  hiddenCount: number;
+  repositories: string[];
+  approvableRepos: string[];
+  checking?: boolean;
+  inconclusiveReason?: InconclusiveReason;
+  uncheckedCount?: number;
+  stale?: boolean;
+}
+
+export const MOCK_LEDGER_DECISIONS: LedgerDecision[] = [
+  {
+    ...MOCK_DECISIONS[0]!,
+    ownerName: "Priya Sharma",
+    publishedTo: ["repo:loyalty-service", "repo:checkout-service"],
+    publishedRevisions: { "repo:loyalty-service": 1, "repo:checkout-service": 1 },
+    openConflicts: 0,
+  },
+  {
+    ...MOCK_DECISIONS[1]!,
+    ownerName: "Harsh Singh",
+    publishedTo: [],
+    publishedRevisions: {},
+    openConflicts: 1,
+  },
+  {
+    ...MOCK_DECISIONS[2]!,
+    ownerName: "Sikruti Mahapatra",
+    revision: 2,
+    publishedTo: ["repo:loyalty-service"],
+    publishedRevisions: { "repo:loyalty-service": 1 },
+    openConflicts: 1,
+  },
+  {
+    ...PROPOSAL,
+    id: "DEC-4",
+    statement: "Loyalty points never expire.",
+    status: "proposed",
+    openConflicts: 0,
+  },
+];
+
+const ledgerBase: LedgerData = {
+  decisions: MOCK_LEDGER_DECISIONS,
+  hiddenCount: 0,
+  repositories: ["loyalty-service", "checkout-service"],
+  approvableRepos: ["loyalty-service", "checkout-service"],
+};
+
+export const MOCK_LEDGER = {
+  empty: { ...ledgerBase, decisions: [], hiddenCount: 0 },
+  ready: ledgerBase,
+  "non-approver": { ...ledgerBase, approvableRepos: [] },
+  checking: { ...ledgerBase, checking: true },
+  inconclusive: {
+    ...ledgerBase,
+    inconclusiveReason: "model_unavailable" as InconclusiveReason,
+    uncheckedCount: 2,
+    stale: true,
+  },
+  restricted: { ...ledgerBase, hiddenCount: 1 },
+  "restricted-only": { ...ledgerBase, decisions: [], hiddenCount: 1 },
+} satisfies Record<string, LedgerData>;
+
+export type MockLedgerState = keyof typeof MOCK_LEDGER;
+
+export const isMockLedgerState = (s: unknown): s is MockLedgerState =>
+  typeof s === "string" && s in MOCK_LEDGER;
