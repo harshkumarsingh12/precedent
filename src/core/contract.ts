@@ -191,7 +191,8 @@ export interface RecordDecisionInput {
   statement: string;
   rationale?: string;
   kind?: DecisionKind;
-  scope: string;
+  /** A single scope key (`project:NWP`) or multiple scope keys (`["component:NWP/loyalty", "component:NWP/checkout"]`). */
+  scope: ScopeKey | ScopeKey[];
   source: DecisionSource;
 }
 
