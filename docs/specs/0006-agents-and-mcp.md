@@ -40,7 +40,8 @@ actions; they happen in the Jira panel.
 - Output: a block between `<!-- precedent:start -->` and `<!-- precedent:end -->`, one rule per line (statement,
   id, owner display name), a header with the generation time and "do not edit by hand". Formats `agents_md`
   (AGENTS.md, CLAUDE.md) and `rovodev_review` (`.rovodev/.review-agent.md`).
-- When a published decision changes, the ledger marks the repo's rules out of date.
+- When a published decision changes, the ledger marks the repo's rules out of date (tracked via
+  `publishedRevisions: Record<string, number>` on the decision).
 
 ### Demo and judged path (finding 9)
 
@@ -50,8 +51,8 @@ are described as advisory; Jira enforcement is the configured validator.
 
 ## Interfaces
 
-Manifest `action`, `rovo:agent`, `rovo:mcp` modules; `skills/precedent/SKILL.md`; `ExportAgentRulesOutput`,
-`CheckProposalOutput.advisory` in the contract.
+Manifest `action`, `rovo:agent`, `rovo:mcp` modules; `skills/precedent/SKILL.md`; `Decision.publishedTo`,
+`Decision.publishedRevisions`, `ExportAgentRulesOutput`, `CheckProposalOutput.advisory` in the contract.
 
 ## Acceptance criteria
 
