@@ -131,7 +131,7 @@ export async function canReadSource(
     if (cached) cache.delete(cacheKey);
   }
 
-  let allowed = false;
+  let allowed: boolean;
   let cacheable = true;
 
   if (target.kind === "page") {
@@ -193,4 +193,3 @@ export async function filterVisible(
 
   return { visible, hiddenCount };
 }
-
